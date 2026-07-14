@@ -1,24 +1,34 @@
 # computer
 
+> Experimental. Apache-2.0. Incubating in iii-experimental while the sandbox
+> path is validated end-to-end; graduates to iii-hq/workers once proven.
+
 Drive a full desktop on the [iii engine](https://github.com/iii-hq/iii) bus.
-Where the [browser](../browser) worker gives an agent a Chromium tab, `computer`
-gives it a whole screen: it hands the model a screenshot and clicks, types, and
-scrolls by coordinate. The harness discovers `computer::*` as tools
-automatically, so the model sees the screen and acts on it with no glue.
+Where the [browser](https://github.com/iii-hq/workers/tree/main/browser) worker
+gives an agent a Chromium tab, `computer` gives it a whole screen: it hands the
+model a screenshot and clicks, types, and scrolls by coordinate. The harness
+discovers `computer::*` as tools automatically, so the model sees the screen and
+acts on it with no glue.
 
 The worker does only the one thing no other worker can: capture the screen and
-move the cursor. Two backends sit behind one surface:
+move the cursor. Three backends sit behind one surface:
 
-- **native** (no endpoint): drive the local machine this worker runs on, with
-  screen capture and input injection built in. No external server.
-- **computer-server** (an endpoint): drive a remote or sandboxed desktop by
-  connecting to its in-guest executor over WebSocket. Boot that desktop out of
-  band (a sandbox worker owns VM lifecycle); `computer` only connects to it.
+- **native** (no endpoint, no image): drive the local machine this worker runs
+  on, with screen capture and input injection built in. No external server.
+- **iii-sandbox** (an `image`): boot a fresh desktop inside an iii-sandbox
+  microVM and drive it purely through iii primitives (`sandbox::exec` /
+  `sandbox::fs`), no computer-server and no socket into the guest. A fixed
+  virtual display means 1:1 coordinates, no HiDPI or multi-monitor ambiguity,
+  and no host permission prompts.
+- **computer-server** (an `endpoint`): drive a remote or already-running desktop
+  by connecting to its in-guest executor over WebSocket. `computer` only
+  connects; boot that desktop out of band.
 
 Everything else composes with the workers that already exist: run commands and
-touch files with the [shell](../shell) worker, persist with `state`, schedule
-with `cron`. iii owns the session lifecycle, the bus, durable state, the live
-screen stream, and the harness that drives it all.
+touch files with the [shell](https://github.com/iii-hq/workers/tree/main/shell)
+worker, persist with `state`, schedule with `cron`. iii owns the session
+lifecycle, the bus, durable state, the live screen stream, and the harness that
+drives it all.
 
 ## What iii adds over a one-shot computer-use client
 
@@ -88,15 +98,18 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
-To drive a remote or sandboxed desktop instead, pass an `endpoint` pointing at
-its computer-server: `json!({ "endpoint": "http://host:8000" })`.
+To drive a fresh sandboxed desktop, pass an `image` (an iii-sandbox preset or a
+registered `custom_images` key): `json!({ "image": "desktop" })`. To drive a
+remote desktop over computer-server, pass an `endpoint`:
+`json!({ "endpoint": "http://host:8000" })`.
 
 The rest of the surface: `computer::act` (click / right_click / double_click /
 move / drag / scroll / type / press / hotkey, by coordinate), `computer::observe`
-(screenshot plus the accessibility tree on macOS), and
+(screenshot plus the accessibility tree on macOS), `computer::displays`, and
 `computer::sessions::list` / `computer::sessions::stop`. For running commands or
-reading and writing files on the desktop, use the [shell](../shell) worker.
-Function ids and schemas live in the code and `iii worker info computer`.
+reading and writing files on the desktop, use the
+[shell](https://github.com/iii-hq/workers/tree/main/shell) worker. Function ids
+and schemas live in the code and `iii worker info computer`.
 
 ## Configuration
 
@@ -115,7 +128,19 @@ computer:
   screenshot_quality: 70    # JPEG quality 1-100 (native backend)
   command_timeout_ms: 120000 # timeout for each backend action (fixed at connect)
   connect_timeout_ms: 15000  # backend connect timeout at session start
+  sandbox_image: ''          # iii-sandbox image for a sandbox session; empty = name it per call
+  sandbox_width: 1280        # sandbox virtual display width
+  sandbox_height: 800        # sandbox virtual display height
+  sandbox_idle_timeout_secs: 86400 # idle_timeout_secs for sandbox::create; kept high, the worker owns teardown
 ```
+
+## Sandbox desktop image
+
+The `iii-sandbox` backend needs a desktop in the guest (Xvfb, xdotool,
+imagemagick, openbox). A prebaked image is in [`images/desktop`](images/desktop);
+build it, push it, and register it as a `custom_images` entry on the iii-sandbox
+worker, then start a session with `{ "image": "desktop" }`. iii-sandbox boots on
+macOS Apple Silicon (libkrun) and Linux (`/dev/kvm`).
 
 ## Custom trigger types
 
