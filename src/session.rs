@@ -51,6 +51,11 @@ fn native_backend(
     cfg: &crate::config::WorkerConfig,
     monitor: Option<u32>,
 ) -> Result<Arc<dyn Backend>, String> {
+    // Surface the macOS Screen Recording prompt and fail loudly if capture would
+    // be wallpaper-only, so the model is never handed a blank desktop silently.
+    if cfg.screen_capture_preflight {
+        crate::backend::native::preflight_screen_capture()?;
+    }
     Ok(Arc::new(crate::backend::NativeHost::new(
         cfg.max_screenshot_dimension as u32,
         cfg.screenshot_quality as u8,

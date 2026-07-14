@@ -57,6 +57,12 @@ pub struct WorkerConfig {
     /// worker's own `idle_stop_ms` so the sandbox reaper never kills a live
     /// desktop out from under a session; the worker owns teardown.
     pub sandbox_idle_timeout_secs: u64,
+    /// Ask macOS for Screen Recording at native session start and fail loudly if
+    /// it is not granted (macOS otherwise returns a wallpaper-only capture with
+    /// every window stripped, silently). Set false if capture works in your
+    /// setup but the TCC API under-reports (e.g. the worker runs as a child of
+    /// an already-granted app). Ignored off macOS and for non-native backends.
+    pub screen_capture_preflight: bool,
 }
 
 impl Default for WorkerConfig {
@@ -75,6 +81,7 @@ impl Default for WorkerConfig {
             sandbox_width: 1280,
             sandbox_height: 800,
             sandbox_idle_timeout_secs: 86_400,
+            screen_capture_preflight: true,
         }
     }
 }
@@ -128,6 +135,7 @@ mod tests {
         assert_eq!(c.sandbox_width, 1280);
         assert_eq!(c.sandbox_height, 800);
         assert_eq!(c.sandbox_idle_timeout_secs, 86_400);
+        assert!(c.screen_capture_preflight);
     }
 
     #[test]

@@ -36,20 +36,35 @@ use xcap::Monitor;
 
 use super::{Backend, DisplayInfo, Screen, Shot};
 
-/// macOS Accessibility preflight. Without it, macOS silently drops synthetic
-/// input while `enigo` still reports success, so `act` would lie; we check
-/// `AXIsProcessTrusted` and fail loudly instead. Screen Recording is
-/// deliberately not checked here: its preflight API false-negatives for a child
-/// of a granted terminal. Windows has no equivalent gate, so the check is always
-/// true there.
+/// macOS permission gates. Two things macOS silently degrades instead of
+/// erroring, so the worker must check them or it lies to the model:
+///
+/// - Accessibility: without it, macOS drops synthetic input while `enigo` still
+///   reports success, so `act` would claim a click landed when it did not.
+///   Checked with `AXIsProcessTrusted`.
+/// - Screen Recording: without it, capture returns the desktop wallpaper and
+///   menu bar with every window stripped, so a screenshot looks fine but shows
+///   nothing. `request_screen_capture` calls the *request* API
+///   (`CGRequestScreenCaptureAccess`), which surfaces the macOS prompt rather
+///   than the *preflight* API, which shows no dialog and under-reports for a
+///   process launched as a child of a granted terminal.
+///
+/// Windows has no equivalent gates, so both checks are always true there.
 #[cfg(target_os = "macos")]
 mod perms {
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
         fn AXIsProcessTrusted() -> u8;
     }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGRequestScreenCaptureAccess() -> u8;
+    }
     pub fn accessibility_granted() -> bool {
         unsafe { AXIsProcessTrusted() != 0 }
+    }
+    pub fn request_screen_capture() -> bool {
+        unsafe { CGRequestScreenCaptureAccess() != 0 }
     }
 }
 
@@ -57,6 +72,30 @@ mod perms {
 mod perms {
     pub fn accessibility_granted() -> bool {
         true
+    }
+    pub fn request_screen_capture() -> bool {
+        true
+    }
+}
+
+/// Ask macOS for Screen Recording (surfacing the prompt) and fail loudly if the
+/// worker is not authorized, so a native session never hands back a
+/// wallpaper-only screenshot with no explanation. Gated by config
+/// (`screen_capture_preflight`), because the TCC APIs under-report for a process
+/// launched as a child of an already-granted app, and a user whose capture
+/// works must be able to skip the check.
+pub fn preflight_screen_capture() -> Result<(), String> {
+    if perms::request_screen_capture() {
+        Ok(())
+    } else {
+        Err("Screen Recording is not granted to this worker, so a screenshot \
+             would capture only the desktop wallpaper (every window stripped). \
+             macOS has been asked for it: open System Settings > Privacy & \
+             Security > Screen Recording, enable this worker (or the app that \
+             launched it), then start the session again. If capture already \
+             works in your setup, set screen_capture_preflight: false in the \
+             computer config to skip this check."
+            .to_string())
     }
 }
 
