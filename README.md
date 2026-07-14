@@ -44,21 +44,88 @@ drives it all.
   ordinary tools, and every action is an iii function call with tracing for
   free.
 
-## Install
+## Setup
+
+This worker is not in the registry yet, so `iii worker add computer` does **not**
+work. You run it from source against a local engine. Three steps.
+
+**1. Install and start the iii engine.** The worker connects to it over the bus.
 
 ```bash
-iii worker add computer
+curl -fsSL https://install.iii.dev/iii/main/install.sh | sh
+iii            # starts the engine on ws://127.0.0.1:49134; leave it running
 ```
 
-`iii worker add` fetches the binary and writes a config block into
-`~/.iii/config.yaml`; the engine starts the worker on the next `iii start`. With
-no endpoint it drives the local machine (native). On macOS grant the worker
-process Screen Recording (capture) and Accessibility (input) in System Settings,
-or capture is black and input is ignored.
+**2. Build and run the worker.** Needs a Rust toolchain ([rustup.rs](https://rustup.rs)).
+In a second terminal:
 
-## Quickstart
+```bash
+git clone https://github.com/iii-experimental/computer.git
+cd computer
+cargo run --release      # connects to the engine, registers computer::*
+```
 
-Start a session on the local machine, look at the screen, and act on it:
+Leave it running; it prints `computer ready` once registered. Point it at a
+different engine with `cargo run --release -- --url ws://host:49134`.
+
+**3. macOS only: grant permissions.** The native backend needs two, and the
+worker tells you when one is missing instead of failing silently. The first
+`sessions::start` asks macOS for Screen Recording; if no dialog appears, add it
+by hand:
+
+- System Settings > Privacy & Security > **Screen Recording**: enable the
+  terminal (or binary) running the worker. Without it, screenshots are the
+  wallpaper only, every window stripped.
+- System Settings > Privacy & Security > **Accessibility**: same. Without it,
+  clicks and typing are silently dropped.
+
+Quit and reopen the terminal after granting so the permission takes effect, then
+run the worker again. (No permissions are needed for the sandbox backend below.)
+
+## First session
+
+With the engine and worker running, drive the local desktop from any terminal
+with the `iii` CLI:
+
+```bash
+# start a session on this machine (native backend)
+iii trigger computer::sessions::start --json '{}'
+# -> { "session_id": "c1", "endpoint": "native", "screen": {...} }
+
+# see the screen (returns an image block)
+iii trigger computer::screenshot --json '{"session_id":"c1"}'
+
+# click at a pixel read off that screenshot (top-left origin)
+iii trigger computer::act --json '{"session_id":"c1","action":"click","x":640,"y":360}'
+
+# stop when done
+iii trigger computer::sessions::stop --json '{"session_id":"c1"}'
+```
+
+Or let an agent drive it: the harness discovers `computer::*` as tools, so a
+model started against this engine sees the screen and acts with no glue.
+
+## Sandbox desktop (no host permissions)
+
+To drive a throwaway Linux desktop instead of your Mac (no Screen Recording, no
+Accessibility, nothing to grant), run it inside an iii-sandbox microVM:
+
+```bash
+# 1. add the sandbox worker (this one IS in the registry)
+iii worker add iii-sandbox
+
+# 2. build + register the desktop image (see images/desktop for the walkthrough),
+#    then boot a fresh desktop and drive it exactly like a native session
+iii trigger computer::sessions::start --json '{"image":"desktop"}'
+```
+
+The worker boots the VM, brings up a fixed-resolution virtual display, and drives
+it through `sandbox::exec`. 1:1 coordinates, captures every window. iii-sandbox
+runs on macOS Apple Silicon (libkrun) and Linux (`/dev/kvm`).
+
+## Driving it from your own worker
+
+The same calls from Rust, for a sibling worker instead of the CLI:
 
 ```rust
 use iii_sdk::protocol::TriggerRequest;
@@ -98,10 +165,10 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
-To drive a fresh sandboxed desktop, pass an `image` (an iii-sandbox preset or a
-registered `custom_images` key): `json!({ "image": "desktop" })`. To drive a
-remote desktop over computer-server, pass an `endpoint`:
-`json!({ "endpoint": "http://host:8000" })`.
+Pass `image` for a sandboxed desktop (see [Sandbox desktop](#sandbox-desktop-no-host-permissions))
+or `endpoint` for a remote computer-server desktop
+(`json!({ "endpoint": "http://host:8000" })`); omit both to drive the local
+machine.
 
 The rest of the surface: `computer::act` (click / right_click / double_click /
 move / drag / scroll / type / press / hotkey, by coordinate), `computer::observe`
@@ -109,7 +176,7 @@ move / drag / scroll / type / press / hotkey, by coordinate), `computer::observe
 `computer::sessions::list` / `computer::sessions::stop`. For running commands or
 reading and writing files on the desktop, use the
 [shell](https://github.com/iii-hq/workers/tree/main/shell) worker. Function ids
-and schemas live in the code and `iii worker info computer`.
+and schemas live in the code; `cargo run --release -- --manifest` prints them.
 
 ## Configuration
 
@@ -132,6 +199,7 @@ computer:
   sandbox_width: 1280        # sandbox virtual display width
   sandbox_height: 800        # sandbox virtual display height
   sandbox_idle_timeout_secs: 86400 # idle_timeout_secs for sandbox::create; kept high, the worker owns teardown
+  screen_capture_preflight: true # macOS: ask for Screen Recording at native start, fail loud if denied; false to skip
 ```
 
 ## Sandbox desktop image
